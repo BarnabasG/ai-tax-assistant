@@ -98,7 +98,7 @@ jobs:
         run: |
           if [ -f backend/data/raw_json.zip ]; then
             mkdir -p backend/data/raw_json
-            unzip -o backend/data/raw_json.zip -d backend/data/raw_json/
+            unzip -o backend/data/raw_json.zip -d backend/data/raw_json/ || [ $? -eq 1 ]
             rm backend/data/raw_json.zip
           fi
 
@@ -116,7 +116,7 @@ jobs:
         run: |
           if [ -f backend/data/raw_json_mainstream.zip ]; then
             mkdir -p backend/data/raw_json_mainstream
-            unzip -o backend/data/raw_json_mainstream.zip -d backend/data/raw_json_mainstream/
+            unzip -o backend/data/raw_json_mainstream.zip -d backend/data/raw_json_mainstream/ || [ $? -eq 1 ]
             rm backend/data/raw_json_mainstream.zip
           fi
 
