@@ -135,8 +135,8 @@ jobs:
           name: "HMRC Tax Data Snapshot - ${{ steps.date.outputs.today }}"
           body: |
             Automated weekly refresh of HMRC tax guidance data.
-            - HMRC Internal Manuals: updated from GOV.UK Content API
-            - GOV.UK Mainstream Guides: updated across 20 tax-related browse categories
+            - HMRC Internal Manuals
+            - GOV.UK Mainstream Guides
             - Updated on: ${{ steps.date.outputs.today }}
           files: backend/data/hmrc_data.snapshot
           make_latest: true
