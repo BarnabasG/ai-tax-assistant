@@ -1,8 +1,8 @@
 import asyncio
 import sys
-from qdrant_store import QdrantStore
-from embed import generate_sparse_vector
-from rag import embed_query
+from src.qdrant_store import QdrantStore
+from src.embed import generate_sparse_vector
+from src.rag import embed_query
 
 async def main():
     query = sys.argv[1]

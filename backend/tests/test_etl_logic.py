@@ -69,7 +69,7 @@ async def test_fetch_section_exception():
     section = {"manual_slug": "VAT", "section_id": "VIT123", "base_path": "/vat/vit123"}
     semaphore = AsyncMock()
     with patch("os.makedirs"), patch("os.path.exists", return_value=False), patch("builtins.open", mock_open()), patch("asyncio.sleep", new_callable=AsyncMock):
-        from etl.fetch import fetch_section
+        from src.etl.fetch import fetch_section
         success = await fetch_section(mock_session, section, semaphore)
         assert success is True
 

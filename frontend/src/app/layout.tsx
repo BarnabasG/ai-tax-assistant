@@ -9,7 +9,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "HMRC Tax Assistant — AI-Powered UK Tax Guidance",
+  title: "HMRC Tax Assistant | AI-Powered UK Tax Guidance",
   description:
     "Search and query HMRC tax manuals with AI-powered retrieval. Get precise, cited answers from official UK tax legislation.",
 };

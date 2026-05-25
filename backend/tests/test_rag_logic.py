@@ -1,7 +1,7 @@
 import json
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
-from rag import verify_citations, embed_query, stream_rag_answer
+from src.rag import verify_citations, embed_query, stream_rag_answer
 
 @pytest.mark.parametrize("response, allowed, expected", [
     ("According to [VIT12345], yes.", {"VIT12345"}, []),
@@ -35,10 +35,10 @@ async def test_embed_query_failure():
 
 @pytest.mark.asyncio
 async def test_stream_rag_answer():
-    with patch("rag.embed_query", new_callable=AsyncMock) as mock_embed, \
-         patch("rag.generate_sparse_vector") as mock_sparse, \
-         patch("rag.store.hybrid_search") as mock_search, \
-         patch("rag.router.stream_chat") as mock_stream:
+    with patch("src.rag.embed_query", new_callable=AsyncMock) as mock_embed, \
+         patch("src.rag.generate_sparse_vector") as mock_sparse, \
+         patch("src.rag.store.hybrid_search") as mock_search, \
+         patch("src.rag.router.stream_chat") as mock_stream:
         
         mock_embed.return_value = [0.1]
         mock_sparse.return_value = {"indices": [1], "values": [0.5]}
@@ -71,9 +71,9 @@ async def test_stream_rag_answer():
 
 @pytest.mark.asyncio
 async def test_stream_rag_answer_no_results():
-    with patch("rag.embed_query", new_callable=AsyncMock) as mock_embed, \
-         patch("rag.generate_sparse_vector") as mock_sparse, \
-         patch("rag.store.hybrid_search") as mock_search:
+    with patch("src.rag.embed_query", new_callable=AsyncMock) as mock_embed, \
+         patch("src.rag.generate_sparse_vector") as mock_sparse, \
+         patch("src.rag.store.hybrid_search") as mock_search:
         
         mock_embed.return_value = [0.1]
         mock_sparse.return_value = {}
@@ -88,7 +88,7 @@ async def test_stream_rag_answer_no_results():
 
 @pytest.mark.asyncio
 async def test_stream_rag_answer_embed_fail():
-    with patch("rag.embed_query", new_callable=AsyncMock) as mock_embed:
+    with patch("src.rag.embed_query", new_callable=AsyncMock) as mock_embed:
         mock_embed.return_value = []
         
         chunks = []

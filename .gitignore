@@ -33,3 +33,7 @@ Thumbs.db
 # Misc
 .agents/
 .vscode/
+
+# Scratch
+scratch/
+backend/scratch/

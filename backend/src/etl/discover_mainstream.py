@@ -8,7 +8,7 @@ and closely related topics.
 
 The GOV.UK Search API supports `filter_mainstream_browse_pages[]` which
 filters results to only pages tagged to specific browse categories.
-We use this with the set of browse page paths listed below.
+This is used with the set of browse page paths listed below.
 """
 
 import asyncio
@@ -28,8 +28,8 @@ SEARCH_API = "https://www.gov.uk/api/search.json"
 
 # --- Taxonomy-based filtering ---
 # These are GOV.UK mainstream browse page paths. Each one is a curated
-# category that GOV.UK editors tag content into.  Using these as filters
-# means we get exactly the pages GOV.UK considers to belong to each topic,
+# category that GOV.UK editors tag content into. Using these as filters
+# ensures retrieving exactly the pages GOV.UK considers to belong to each topic,
 # with zero keyword-matching noise.
 #
 # Source: https://www.gov.uk/api/content/browse/tax (and siblings)
@@ -73,7 +73,7 @@ BROWSE_PAGES = [
     "childcare-parenting/financial-help-children",  # ~39 guides: child benefit, tax-free childcare, HICBC
 ]
 
-# Document types we want (mainstream user-facing content only)
+# Document types to retrieve (mainstream user-facing content only)
 DOC_TYPES = ["guide", "answer", "detailed_guide"]
 
 PAGE_SIZE = 100

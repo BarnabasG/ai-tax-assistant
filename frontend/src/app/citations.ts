@@ -3,7 +3,7 @@
  *
  * Converts HMRC section references like [VIT55400] or 【VIT55400】
  * into markdown links [VIT55400](cite:VIT55400) that react-markdown
- * can parse and our `a` component override can intercept.
+ * can parse and the custom `a` component override can intercept.
  */
 
 // Regex to match [CODE] or fullwidth 【CODE】 supporting manuals or GOV.UK guides

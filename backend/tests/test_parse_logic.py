@@ -2,7 +2,7 @@ import pytest
 import json
 import os
 from unittest.mock import patch, mock_open
-from etl.parse import strip_html, parse_section
+from src.etl.parse import strip_html, parse_section
 
 @pytest.mark.parametrize("html, expected", [
     ("<p>Hello</p><p>World</p>", "Hello\n\nWorld"),
@@ -51,9 +51,9 @@ def test_parse_section_filter():
 
 def test_parse_all():
     sections = [{"manual_slug": "VAT", "section_id": "VIT123", "manual_title": "VAT"}]
-    with patch("etl.parse.parse_section") as mock_parse_sec:
+    with patch("src.etl.parse.parse_section") as mock_parse_sec:
         mock_parse_sec.return_value = {"id": 1, "manual_slug": "VAT", "manual_title": "Old Title"}
-        from etl.parse import parse_all
+        from src.etl.parse import parse_all
         result = parse_all(sections)
         assert len(result) == 1
         assert result[0]["manual_title"] == "VAT"

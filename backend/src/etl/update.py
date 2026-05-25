@@ -81,10 +81,8 @@ async def run_update():
     print("\n[1/3] Checking GOV.UK for latest timestamps...")
     latest_sections = await discover.discover_all(force=True)
     
-    # 2. Compare against what we currently have in Qdrant
-    # Qdrant allows us to scroll through payload fields. 
-    # But since we have a fast cache locally, it's easier to compare against the local discovery cache.
-    # Actually, we just generated a new cache, so let's look at the raw json cache.
+    # 2. Compare against local cache
+    # Compare timestamps against the local raw json cache to find differences.
     
     raw_json_dir = os.path.join(os.path.dirname(__file__), "..", "..", "data", "raw_json")
     
@@ -150,12 +148,11 @@ async def run_update():
 async def run_mainstream_update():
     print("=== GOV.UK Mainstream Freshness Update ===")
     from src.etl import discover_mainstream, fetch_mainstream, parse_mainstream
-    
-    # 1. Re-discover everything (force=True to bypass cache)
+    # 1. Discover mainstream guides (force=True to check latest)
     print("\n[1/3] Checking GOV.UK for latest mainstream timestamps...")
     latest_docs = await discover_mainstream.discover_all(force=True)
     
-    # 2. Compare against what we currently have
+    # 2. Compare against current cache
     raw_json_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "raw_json_mainstream"))
     needs_update = []
     

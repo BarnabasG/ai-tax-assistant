@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
-from embed import chunk_text, generate_embeddings
+from src.embed import chunk_text, generate_embeddings
 
 @pytest.mark.parametrize("text, size, overlap, expected_count", [
     ("This is a test. This is only a test.", 20, 5, 3),
@@ -71,14 +71,14 @@ async def test_embed_and_upsert_batch():
         "updated_at": "date"
     }]
     
-    with patch("embed.generate_embeddings", new_callable=AsyncMock) as mock_embed, \
-         patch("embed.generate_sparse_vector_passage") as mock_sparse, \
-         patch("embed.store.upsert_batch") as mock_upsert:
+    with patch("src.embed.generate_embeddings", new_callable=AsyncMock) as mock_embed, \
+         patch("src.embed.generate_sparse_vector_passage") as mock_sparse, \
+         patch("src.embed.store.upsert_batch") as mock_upsert:
         
         mock_embed.return_value = [[0.1] * 768]
         mock_sparse.return_value = MagicMock(indices=[1], values=[0.5])
         
-        from embed import embed_and_upsert_batch
+        from src.embed import embed_and_upsert_batch
         await embed_and_upsert_batch(mock_session, docs)
         
         mock_upsert.assert_called_once()
@@ -88,10 +88,10 @@ async def test_embed_and_upsert_batch():
 @pytest.mark.asyncio
 async def test_process_pipeline():
     docs = [{"id": i} for i in range(10)]
-    with patch("embed.store.ensure_collection", new_callable=AsyncMock), \
-         patch("embed.embed_and_upsert_batch", new_callable=AsyncMock) as mock_upsert:
+    with patch("src.embed.store.ensure_collection", new_callable=AsyncMock), \
+         patch("src.embed.embed_and_upsert_batch", new_callable=AsyncMock) as mock_upsert:
         
-        from embed import process_pipeline
+        from src.embed import process_pipeline
         batches = []
         async for batch in process_pipeline(docs):
             batches.append(batch)
@@ -100,7 +100,7 @@ async def test_process_pipeline():
         mock_upsert.assert_called()
 
 def test_handle_shutdown():
-    from embed import handle_shutdown
+    from src.embed import handle_shutdown
     with patch("os._exit") as mock_exit:
         # First call sets SHUTTING_DOWN
         handle_shutdown(None, None)

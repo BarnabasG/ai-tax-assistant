@@ -89,7 +89,7 @@ async def generate_embeddings(session: aiohttp.ClientSession, texts: list[str]) 
                 resp.raise_for_status()
                 
     except aiohttp.ClientConnectorError as e:
-        # Ollama is actually offline/dead. We must stop the pipeline!
+        # Ollama is unreachable. Raise the exception to halt the pipeline.
         tqdm.write(f"\nOllama is unreachable: {e}")
         raise
         

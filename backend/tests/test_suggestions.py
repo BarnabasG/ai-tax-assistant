@@ -1,7 +1,7 @@
 import asyncio
 import sys
 import json
-from llm import router
+from src.llm import router
 
 async def main():
     messages = [

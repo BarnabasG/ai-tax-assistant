@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-  /* Dark slate base — professional, modern */
+  /* Dark slate base, professional and modern */
   --color-background: #0c0f17;
   --color-foreground: #e8eaf0;
 

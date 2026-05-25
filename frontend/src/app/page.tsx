@@ -264,7 +264,7 @@ export default function Home() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // ─── Search ───────────────────────────────────────────────────────
+  // Search
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
@@ -408,7 +408,7 @@ export default function Home() {
               isDone = true;
             }
           } catch {
-            // JSON parse error — skip
+            // Skip on JSON parse error
           }
         }
 
@@ -1103,7 +1103,7 @@ export default function Home() {
                 )}
               </div>
             ) : (
-              /* ── Sources list ── */
+              /* Sources list */
               <div className="p-4 space-y-2 animate-fade-in">
                 {activeSources.length === 0 ? (
                   <p className="text-sm text-muted-foreground/50 text-center mt-8">No sources available.</p>

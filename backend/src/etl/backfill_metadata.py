@@ -21,9 +21,8 @@ async def backfill():
     batch_size = 500
     total_scanned = 0
     total_updated = 0
-    
-    # We query for points where audience_level is not set to any value.
-    # To do this safely, we scroll all points and check the payload locally.
+    # Scroll through points and check the payload locally to identify records
+    # where audience_level is not set.
     while True:
         res = await store.client.scroll(
             collection_name=COLLECTION,

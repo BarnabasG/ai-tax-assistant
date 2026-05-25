@@ -168,14 +168,14 @@ describe("extractCitationCode", () => {
   });
 });
 
-// ─── Regression tests ───────────────────────────────────────────────
+// Regression tests
 
 describe("Regression: citation preprocessing must not break markdown", () => {
   test("does not double-process already-linked citations", () => {
-    // If somehow the LLM outputs a markdown link with a citation code,
-    // we should not wrap it again
+    // If the LLM outputs a markdown link with a citation code,
+    // it should not be wrapped again.
     const input = "See [VIT55400](https://gov.uk/vit55400) for details.";
-    // The [VIT55400] part matches our regex, but it's already a valid
+    // The [VIT55400] part matches the citation regex, but it's already a valid
     // markdown link. This is a known edge case. The regex will match
     // [VIT55400] and convert it, but the (https://...) part will remain
     // as separate text. This test documents this behavior.

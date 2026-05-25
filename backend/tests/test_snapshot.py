@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import patch, mock_open, MagicMock
 import os
-from snapshot import export_snapshot, import_snapshot
+from src.snapshot import export_snapshot, import_snapshot
 
 def test_export_snapshot_success():
     with patch("requests.post") as mock_post, \
