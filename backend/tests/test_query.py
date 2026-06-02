@@ -1,13 +1,11 @@
 import asyncio
 import sys
 from src.qdrant_store import QdrantStore
-from src.embed import generate_sparse_vector
-from src.rag import embed_query
+from src.embedding_model import encode_query
 
 async def main():
     query = sys.argv[1]
-    dense = await embed_query(query)
-    sparse = generate_sparse_vector(query)
+    dense, sparse = await encode_query(query)
     
     store = QdrantStore()
     results = store.hybrid_search(dense, sparse, limit=5)

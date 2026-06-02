@@ -44,7 +44,7 @@ async def test_hybrid_search(store):
     
     mock_client.query_points = AsyncMock(return_value=MagicMock(points=[MagicMock()]))
     
-    dense = [0.1] * 768
+    dense = [0.1] * 1024
     sparse = models.SparseVector(indices=[1], values=[0.5])
     
     results = await store.hybrid_search(dense, sparse, limit=5, manual_filter="VIT")

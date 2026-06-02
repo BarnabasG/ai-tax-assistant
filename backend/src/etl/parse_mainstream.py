@@ -37,7 +37,7 @@ def parse_mainstream_file(cache_path: str, doc_info: dict) -> list[dict]:
     if "vat" in slug_lower:
         tax_type = "VAT"
     elif "capital-gains" in slug_lower:
-        tax_type = "CG"
+        tax_type = "CGT"
     elif "paye" in slug_lower or "payroll" in slug_lower:
         tax_type = "PAYE"
     elif "income-tax" in slug_lower or "self-assessment" in slug_lower:
@@ -46,6 +46,16 @@ def parse_mainstream_file(cache_path: str, doc_info: dict) -> list[dict]:
         tax_type = "NI"
     elif "corporation-tax" in slug_lower:
         tax_type = "CT"
+    elif "inheritance-tax" in slug_lower or "probate" in slug_lower:
+        tax_type = "IHT"
+    elif "stamp-duty" in slug_lower or "sdlt" in slug_lower:
+        tax_type = "SDLT"
+    elif "child-benefit" in slug_lower or "tax-free-childcare" in slug_lower:
+        tax_type = "Child Benefit"
+    elif "pension" in slug_lower:
+        tax_type = "Pensions"
+    elif "council-tax" in slug_lower:
+        tax_type = "Council Tax"
 
     details = data.get("details", {})
     parsed_docs = []

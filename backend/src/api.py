@@ -1,14 +1,25 @@
+"""
+HMRC RAG API: FastAPI endpoints for chat, search, autocomplete, and manual browsing.
+"""
+
+import json
+import os
+import re
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+
+import aiohttp
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
-import json
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
 
-from src.embed import generate_sparse_vector
-from src.qdrant_store import store
-from src.rag import stream_rag_answer, embed_query
+from src.etl.parse import strip_html, parse_section
 from src.llm import router
+from src.qdrant_store import store
+from src.rag import stream_rag_answer
+from src.embedding_model import encode_query
+
 
 def main():
     import uvicorn
@@ -25,34 +36,46 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="HMRC RAG API", lifespan=lifespan)
 
+# CORS: locked down to known frontend origins, overridable via env var
+_cors_origins_str = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+_cors_origins = [o.strip() for o in _cors_origins_str.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+
+# Request Models with Validation
+
 class ChatRequest(BaseModel):
-    query: str
-    history: list[dict] = []
-    model: str = ""
+    query: str = Field(..., max_length=2000)
+    history: list[dict] = Field(default=[], max_length=20)
+    model: str = Field(default="", max_length=100)
 
 class SearchRequest(BaseModel):
-    query: str
-    limit: int = 10
+    query: str = Field(..., max_length=2000)
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+# Section ID validation regex
+_SECTION_ID_RE = re.compile(r'^[A-Z]{2,6}\d{4,6}(-\d+)?$|^GOV:[a-zA-Z0-9\-\/]+$')
+
+
+# Endpoints
 
 @app.post("/chat")
-async def chat_endpoint(req: ChatRequest):
+async def chat_endpoint(req: ChatRequest, request: Request):
     return StreamingResponse(
-        stream_rag_answer(req.query, req.history, req.model),
+        stream_rag_answer(req.query, req.history, req.model, request=request),
         media_type="text/event-stream"
     )
 
 @app.post("/search")
 async def search_endpoint(req: SearchRequest):
-    from fastapi.concurrency import run_in_threadpool
-    dense = await embed_query(req.query)
-    sparse = await run_in_threadpool(generate_sparse_vector, req.query)
+    dense, sparse = await encode_query(req.query)
     
     results = await store.hybrid_search(dense, sparse, limit=req.limit)
     
@@ -69,15 +92,17 @@ async def search_endpoint(req: SearchRequest):
         manuals[slug]["results"].append({
             "section_id": p["section_id"],
             "title": p["title"],
-            "score": r.score
+            "score": r.score,
+            "text": p.get("text", "")
         })
         
     return {"groups": manuals}
 
+
 class TitleRequest(BaseModel):
-    query: str
-    response: str = ""
-    model: str = "gemma3:12b-cloud"
+    query: str = Field(..., max_length=2000)
+    response: str = Field(default="", max_length=5000)
+    model: str = Field(default="gemma3:12b-cloud", max_length=100)
 
 @app.post("/generate-title")
 async def generate_title(req: TitleRequest):
@@ -90,7 +115,6 @@ async def generate_title(req: TitleRequest):
     
     async def try_model(model_name: str) -> str:
         full_response = ""
-        import json
         async for chunk in router.stream_chat(messages, model_name):
             try:
                 data = json.loads(chunk.strip())
@@ -115,8 +139,26 @@ async def generate_title(req: TitleRequest):
                 pass
         return {"title": req.query[:30]}
 
+@app.get("/graph")
+async def get_graph(entity: str = Query(..., pattern=r'^[A-Z]{2,6}\d{4,6}(-\d+)?$|^GOV:[a-zA-Z0-9\-\/]+$')):
+    """Agentic Knowledge Graph traversal: returns outbound links and related pages."""
+    results = await store.get_by_section_id(entity)
+    if not results:
+        return {"entity": entity, "related": [], "error": "Not found"}
+        
+    p = results[0].payload
+    related = p.get("related_pages", [])
+    
+    # We currently only return outbound links extracted in the payload.
+    return {
+        "entity": entity,
+        "title": p.get("title", ""),
+        "manual": p.get("manual_title", ""),
+        "related": related
+    }
+
 @app.get("/page")
-async def get_page(code: str):
+async def get_page(code: str = Query(..., pattern=r'^[A-Z]{2,6}\d{4,6}(-\d+)?$|^GOV:[a-zA-Z0-9\-\/]+$')):
     results = await store.get_by_section_id(code)
     if not results:
         return {"error": "Page not found"}
@@ -125,37 +167,74 @@ async def get_page(code: str):
     
     if code.startswith("GOV:"):
         slug_path = code[4:]
-        if "/" in slug_path:
-            guide_slug, part_slug = slug_path.split("/", 1)
-        else:
-            guide_slug, part_slug = slug_path, None
-            
-        import os
         data_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data"))
-        json_path = os.path.join(data_dir, "raw_json_mainstream", f"{guide_slug}.json")
         
         full_text = None
+        
+        # 1. Try direct match on raw_json_mainstream/{slug_path}.json (e.g. guidance/insurance-sector-partial-exemption-framework.json)
+        json_path = os.path.join(data_dir, "raw_json_mainstream", f"{slug_path}.json")
         if os.path.exists(json_path):
             try:
-                with open(json_path, "r") as f:
+                with open(json_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                
                 details = data.get("details", {})
-                if part_slug and "parts" in details:
-                    parts = details["parts"]
-                    for part in parts:
-                        if part.get("slug") == part_slug:
-                            from src.etl.parse import strip_html
-                            full_text = strip_html(part.get("body", ""))
-                            break
-                if not full_text:
-                    body = details.get("body", "")
-                    if body:
-                        from src.etl.parse import strip_html
-                        full_text = strip_html(body)
+                body = details.get("body", "")
+                if body:
+                    full_text = strip_html(body)
             except Exception as e:
-                print(f"Failed to read/parse mainstream JSON cache: {e}")
+                print(f"Failed to read/parse mainstream JSON cache at {json_path}: {e}")
                 
+        # 2. Try splitting into guide slug and part slug (e.g. child-benefit/eligibility)
+        if not full_text and "/" in slug_path:
+            guide_slug, part_slug = slug_path.rsplit("/", 1)
+            guide_json_path = os.path.join(data_dir, "raw_json_mainstream", f"{guide_slug}.json")
+            if os.path.exists(guide_json_path):
+                try:
+                    with open(guide_json_path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    details = data.get("details", {})
+                    if "parts" in details:
+                        parts = details["parts"]
+                        for part in parts:
+                            if part.get("slug") == part_slug:
+                                full_text = strip_html(part.get("body", ""))
+                                break
+                    if not full_text:
+                        body = details.get("body", "")
+                        if body:
+                            full_text = strip_html(body)
+                except Exception as e:
+                    print(f"Failed to read/parse mainstream guide JSON cache at {guide_json_path}: {e}")
+                    
+        # 3. Try to fetch on-the-fly from GOV.UK Content API if cache is missing
+        if not full_text:
+            gov_url = p.get("gov_url")
+            if gov_url:
+                try:
+                    api_url = gov_url.replace("www.gov.uk/", "www.gov.uk/api/content/")
+                    async with aiohttp.ClientSession() as session:
+                        async with session.get(api_url, timeout=5) as resp:
+                            if resp.status == 200:
+                                data = await resp.json()
+                                details = data.get("details", {})
+                                
+                                # Check if it's a guide with parts
+                                if "/" in slug_path:
+                                    _, part_slug = slug_path.rsplit("/", 1)
+                                    parts = details.get("parts", [])
+                                    for part in parts:
+                                        if part.get("slug") == part_slug:
+                                            full_text = strip_html(part.get("body", ""))
+                                            break
+                                            
+                                if not full_text:
+                                    body = details.get("body", "")
+                                    if body:
+                                        full_text = strip_html(body)
+                except Exception as e:
+                    print(f"Failed to fetch mainstream page on-the-fly: {e}")
+                    
+        # 4. Final fallback to DB chunk text
         if not full_text:
             full_text = p.get("text", "")
             
@@ -172,18 +251,16 @@ async def get_page(code: str):
 
     manual_slug = p["manual_slug"]
     
-    # Read pristine, unchunked full text directly from the local JSON cache
-    from src.etl.parse import parse_section
+    # Read pristine full text directly from the local JSON cache
     doc = parse_section(manual_slug, code)
     
     if not doc:
-        # Fallback: Try to fetch on-the-fly if cache is missing
+        # Fallback: fetch on-the-fly if cache is missing
         gov_url = p.get("gov_url")
         if gov_url:
             try:
                 # Convert GOV.UK URL to API URL
                 api_url = gov_url.replace("www.gov.uk/", "www.gov.uk/api/content/")
-                import aiohttp
                 async with aiohttp.ClientSession() as session:
                     async with session.get(api_url, timeout=5) as resp:
                         if resp.status == 200:
@@ -201,9 +278,8 @@ async def get_page(code: str):
     if doc:
         full_text = doc["text"]
     else:
-        # Final fallback to chunk text if everything fails
+        # Final fallback to chunk text
         full_text = p.get("text", "")
-        # Clean up the context header if it's there
         context_header = f"Manual: {p['manual_title']}\nSection: {p['section_id']} - {p['title']}\n\n"
         if full_text.startswith(context_header):
             full_text = full_text[len(context_header):]
@@ -246,8 +322,7 @@ async def autocomplete(q: str):
 async def manual_tree(manual: str):
     results = await store.get_sections_for_manual(manual)
     
-    # Reconstruct tree from breadcrumbs
-    # This is a flat list for now, the frontend can build the hierarchy
+    # The frontend can build the hierarchy from the breadcrumbs
     sections = []
     for r in results:
         p = r.payload

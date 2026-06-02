@@ -1,14 +1,7 @@
 """
-Discovery for GOV.UK Mainstream Guidance:
-Uses GOV.UK's own browse-page taxonomy to find tax-related guides, answers,
-and detailed_guides. This avoids keyword-search noise (vehicle tax, driving
-tests, visa pages, etc.) by restricting results to GOV.UK's curated
-mainstream browse categories that are actually about taxation, PAYE, NI,
-and closely related topics.
-
-The GOV.UK Search API supports `filter_mainstream_browse_pages[]` which
-filters results to only pages tagged to specific browse categories.
-This is used with the set of browse page paths listed below.
+Discovery for GOV.UK Mainstream Guidance.
+Uses GOV.UK's browse-page taxonomy to find tax-related guides,
+avoiding keyword-search noise by restricting to curated categories.
 """
 
 import asyncio
@@ -26,17 +19,15 @@ DATA_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "
 DISCOVERY_CACHE = os.path.join(DATA_DIR, "mainstream_discovery_cache.json")
 SEARCH_API = "https://www.gov.uk/api/search.json"
 
-# --- Taxonomy-based filtering ---
-# These are GOV.UK mainstream browse page paths. Each one is a curated
-# category that GOV.UK editors tag content into. Using these as filters
-# ensures retrieving exactly the pages GOV.UK considers to belong to each topic,
-# with zero keyword-matching noise.
+# Taxonomy-based filtering
+# These are GOV.UK mainstream browse page paths. Using these as filters
+# ensures retrieving exactly the pages GOV.UK considers to belong to each topic.
 #
 # Source: https://www.gov.uk/api/content/browse/tax (and siblings)
 #         Verified via GOV.UK Content API 2026-05.
 
 BROWSE_PAGES = [
-    # --- Core Tax ---
+    # Core Tax
     "tax/income-tax",                    # ~46 guides: tax codes, rates, allowances
     "tax/self-assessment",               # ~23 guides: filing, payments, deadlines
     "tax/capital-gains",                 # ~17 guides: CGT on property, shares, assets
@@ -46,30 +37,30 @@ BROWSE_PAGES = [
     "tax/dealing-with-hmrc",             # ~21 guides: contacting HMRC, penalties, appeals
     "tax/court-claims-debt-bankruptcy",  # ~27 guides: tax debts, CCJs, bankruptcy
 
-    # --- Business Tax & Structure ---
+    # Business Tax & Structure
     "business/business-tax-returns",      # ~36 guides: corporation tax, company accounts, PAYE for employers
     "business/start-your-business",       # ~16 guides: VAT registration, self-employed records, structure
     "business/sell-transfer-your-business", # ~10 guides: business asset relief, ownership transfers
     "business/professional-financial-services", # ~14 guides: partial exemption, money laundering rules
 
-    # --- Employer / Payroll ---
+    # Employer / Payroll
     "employing-people/payroll",          # ~36 guides: PAYE, RTI, statutory payments
 
-    # --- Pensions ---
+    # Pensions
     "working/state-pension",             # ~23 guides: state pension, deferral, NI credits, voluntary NI
     "working/workplace-personal-pensions", # ~13 guides: tax on pension, private contributions, death benefits
 
-    # --- Your Pay & Wages ---
+    # Your Pay & Wages
     "working/tax-minimum-wage",          # ~17 guides: Income tax introduction, minimum wage rates
 
-    # --- Charity Tax Relief ---
+    # Charity Tax Relief
     "business/running-charity",          # ~5 guides: Gift Aid, charities and tax, donations
 
-    # --- Property Tax ---
+    # Property Tax
     "housing-local-services/council-tax", # ~4 guides: council tax bands, appeals, arrears
     "housing-local-services/buying-owning-property", # ~22 guides: SDLT, tax on property sales, ISAs
 
-    # --- Tax-adjacent (child benefit, tax credits, tax-free childcare) ---
+    # Tax-adjacent (child benefit, tax credits, tax-free childcare)
     "childcare-parenting/financial-help-children",  # ~39 guides: child benefit, tax-free childcare, HICBC
 ]
 

@@ -1,27 +1,33 @@
 """
-Embed: Chunks text, generates dense and sparse vectors via Ollama and Qdrant, and upserts.
+Embed: Chunks text, generates dense and sparse vectors via BGE-M3, and upserts to Qdrant.
 
+Uses the centralized embedding_model module (fastembed/ONNX) for both dense
+and sparse embeddings, replacing the previous Ollama + BM25 approach.
 """
 
 import asyncio
+import hashlib
 import os
 import signal
+import uuid
 from typing import AsyncGenerator
 
-import aiohttp
 from dotenv import load_dotenv
 from qdrant_client.models import PointStruct, SparseVector
 from tqdm import tqdm
 
+from src.embedding_model import encode_passages
 from src.qdrant_store import store
 
 load_dotenv()
 
+# Re-export for backward compatibility (used by evaluate.py etc.)
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 EMBED_MODEL = "nomic-embed-text"
-CHUNK_SIZE = 2000
-CHUNK_OVERLAP = 200
+CHUNK_SIZE = 800   # Smaller chunks produce denser, more focused embeddings
+CHUNK_OVERLAP = 150
 BATCH_SIZE = 50
+MIN_CHUNK_SIZE = 50  # Skip stub chunks shorter than this
 
 SHUTTING_DOWN = False
 
@@ -40,115 +46,83 @@ signal.signal(signal.SIGINT, handle_shutdown)
 
 
 def chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[str]:
-    """Splits text into overlapping chunks, falling back to periods to preserve sentences."""
+    """Paragraph-aware chunking: splits on paragraph boundaries first,
+    merges small paragraphs, and only falls back to sentence splitting for
+    paragraphs that exceed chunk_size.
+    """
     if not text:
         return []
-        
-    chunks = []
-    start = 0
-    text_len = len(text)
-    
-    while start < text_len:
-        end = start + chunk_size
-        
-        if end < text_len:
-            last_period = text.rfind('.', start + chunk_size - overlap, end)
-            if last_period != -1:
-                end = last_period + 1
-                
-        chunk = text[start:end].strip()
-        if chunk:
-            chunks.append(chunk)
 
-        if end < text_len:
-            start = end - overlap
+    # Step 1: Split on paragraph boundaries
+    paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+
+    if not paragraphs:
+        return []
+
+    chunks = []
+    current_chunk = ""
+
+    for para in paragraphs:
+        # If adding this paragraph would exceed chunk_size
+        if current_chunk and (len(current_chunk) + len(para) + 2) > chunk_size:
+            # Save what we have
+            chunks.append(current_chunk.strip())
+            # Start new chunk with overlap from the end of the previous
+            if overlap > 0 and len(current_chunk) > overlap:
+                current_chunk = current_chunk[-overlap:].strip() + "\n\n" + para
+            else:
+                current_chunk = para
+        elif len(para) > chunk_size:
+            # This single paragraph is too long — save current chunk first
+            if current_chunk:
+                chunks.append(current_chunk.strip())
+                current_chunk = ""
+
+            # Fall back to sentence splitting for this oversized paragraph
+            sentences = para.replace(". ", ".\n").split("\n")
+            sent_chunk = ""
+            for sent in sentences:
+                sent = sent.strip()
+                if not sent:
+                    continue
+                if sent_chunk and (len(sent_chunk) + len(sent) + 1) > chunk_size:
+                    chunks.append(sent_chunk.strip())
+                    if overlap > 0 and len(sent_chunk) > overlap:
+                        sent_chunk = sent_chunk[-overlap:].strip() + " " + sent
+                    else:
+                        sent_chunk = sent
+                else:
+                    sent_chunk = (sent_chunk + " " + sent).strip() if sent_chunk else sent
+
+            if sent_chunk:
+                current_chunk = sent_chunk
         else:
-            start = end
-             
+            # Merge this paragraph into the current chunk
+            if current_chunk:
+                current_chunk += "\n\n" + para
+            else:
+                current_chunk = para
+
+    # Don't forget the last chunk
+    if current_chunk.strip():
+        chunks.append(current_chunk.strip())
+
+    # Filter out stub chunks that are too short to embed meaningfully
+    chunks = [c for c in chunks if len(c) >= MIN_CHUNK_SIZE]
+
     return chunks
 
 
-async def generate_embeddings(session: aiohttp.ClientSession, texts: list[str]) -> list[list[float]]:
-    """Batch generate dense embeddings via Ollama. Falls back to sequential if batch fails."""
-    url = f"{OLLAMA_URL}/api/embed"
+# generate_sparse_vector removed — use embedding_model.encode_query() directly
+
+
+async def embed_and_upsert_batch(docs: list[dict]):
+    """Takes parsed docs, chunks them, embeds them, and upserts to Qdrant.
     
-    # Strip null bytes which often cause 400 Bad Request in C++ APIs
-    clean_texts = [t.replace('\x00', '') for t in texts]
-    payload = {"model": EMBED_MODEL, "input": clean_texts}
-    
-    try:
-        async with session.post(url, json=payload, timeout=300) as resp:
-            if resp.status == 200:
-                data = await resp.json()
-                return data.get("embeddings", [])
-            else:
-                err_text = await resp.text()
-                # If 400, raise to trigger fallback block
-                if resp.status == 400:
-                    raise ValueError(f"HTTP 400: {err_text}")
-                resp.raise_for_status()
-                
-    except aiohttp.ClientConnectorError as e:
-        # Ollama is unreachable. Raise the exception to halt the pipeline.
-        tqdm.write(f"\nOllama is unreachable: {e}")
-        raise
-        
-    except Exception as e:
-        # If it's a 400 or timeout, there might be a poison pill text in this batch.
-        err_msg = str(e) or type(e).__name__
-        if len(texts) > 1:
-            tqdm.write(f"\nBatch embedding failed ({err_msg}). Retrying sequentially to isolate bad text...")
-            embeddings = []
-            for t in clean_texts:
-                single_payload = {"model": EMBED_MODEL, "input": [t]}
-                try:
-                    async with session.post(url, json=single_payload, timeout=300) as resp:
-                        if resp.status == 200:
-                            data = await resp.json()
-                            embeddings.extend(data.get("embeddings", [[]]))
-                        else:
-                            err_text = await resp.text()
-                            tqdm.write(f"Skipping bad text chunk (HTTP {resp.status}): {err_text}")
-                            embeddings.append([])
-                except Exception as inner_e:
-                    tqdm.write(f"Skipping text chunk due to error: {inner_e}")
-                    embeddings.append([])
-            return embeddings
-        else:
-            tqdm.write(f"Skipping un-embeddable text chunk: {e}")
-            return [[]]
-
-
-# FastEmbed BM25 sparse encoder
-from fastembed import SparseTextEmbedding
-
-_bm25_encoder = SparseTextEmbedding(model_name="Qdrant/bm25")
-
-
-def generate_sparse_vector_passage(text: str) -> SparseVector:
-    """Generate a BM25 sparse vector for a document passage (used during ingestion)."""
-    embeddings = list(_bm25_encoder.passage_embed([text]))
-    return SparseVector(
-        indices=embeddings[0].indices.tolist(),
-        values=embeddings[0].values.tolist(),
-    )
-
-
-def generate_sparse_vector_query(text: str) -> SparseVector:
-    """Generate a BM25 sparse vector for a search query (used at search time)."""
-    embeddings = list(_bm25_encoder.query_embed([text]))
-    return SparseVector(
-        indices=embeddings[0].indices.tolist(),
-        values=embeddings[0].values.tolist(),
-    )
-
-
-# Search alias
-generate_sparse_vector = generate_sparse_vector_query
-
-
-async def embed_and_upsert_batch(session: aiohttp.ClientSession, docs: list[dict]):
-    """Takes parsed docs, chunks them, embeds them, and upserts to Qdrant."""
+    Uses BGE-M3 for both dense and sparse embeddings in a single batch call.
+    Stores raw chunk text in the payload (without the context header),
+    and uses context_header + chunk only for embedding input.
+    """
     if not docs:
         return
 
@@ -163,11 +137,11 @@ async def embed_and_upsert_batch(session: aiohttp.ClientSession, docs: list[dict
             chunks = [doc["title"]]
             
         for i, chunk in enumerate(chunks):
-            # Context header
+            # Context header for embedding input only (not stored)
             context_header = f"Manual: {doc['manual_title']}\nSection: {doc['section_id']} - {doc['title']}\n\n"
-            full_text = context_header + chunk
+            embed_text = context_header + chunk
             
-            texts_to_embed.append(full_text)
+            texts_to_embed.append(embed_text)
             
             # Point ID: section_id if 1 chunk, else section_id-chunk_index
             point_id = doc["section_id"] if len(chunks) == 1 else f"{doc['section_id']}-{i}"
@@ -177,7 +151,7 @@ async def embed_and_upsert_batch(session: aiohttp.ClientSession, docs: list[dict
                 "manual_slug": doc["manual_slug"],
                 "manual_title": doc["manual_title"],
                 "title": doc["title"],
-                "text": full_text,  # Store the full chunk with header
+                "text": chunk,  # Store raw chunk WITHOUT context header
                 "chunk_index": i,
                 "tax_type": doc["tax_type"],
                 "related_pages": doc["related_pages"],
@@ -188,27 +162,17 @@ async def embed_and_upsert_batch(session: aiohttp.ClientSession, docs: list[dict
                 "source_type": doc.get("source_type", "hmrc_manual"),
             }
             
-            point_metadata.append((point_id, payload, full_text))
+            point_metadata.append((point_id, payload))
 
-    # Generate dense embeddings in one batch
-    dense_embeddings = await generate_embeddings(session, texts_to_embed)
-    
-    # Generate sparse embeddings in one batch
-    sparse_embeddings = list(_bm25_encoder.passage_embed(texts_to_embed))
+    # Generate dense + sparse embeddings in one batch via BGE-M3
+    dense_embeddings, sparse_embeddings = await encode_passages(texts_to_embed)
 
     # Assemble points
-    for (point_id, payload, text), dense, sparse_raw in zip(point_metadata, dense_embeddings, sparse_embeddings):
+    for (point_id, payload), dense, sparse in zip(point_metadata, dense_embeddings, sparse_embeddings):
         if not dense:
-            continue # Skip failed embeddings
+            continue  # Skip failed embeddings
             
-        sparse = SparseVector(
-            indices=sparse_raw.indices.tolist(),
-            values=sparse_raw.values.tolist(),
-        )
-        
         # UUID generation
-        import hashlib
-        import uuid
         hashed_id = hashlib.md5(point_id.encode()).hexdigest()
         qdrant_id = str(uuid.UUID(hashed_id))
         
@@ -233,20 +197,18 @@ async def process_pipeline(docs: list[dict]):
     """Main embedding pipeline processor."""
     await store.ensure_collection()
     
-    async with aiohttp.ClientSession() as session:
-        batch = []
-        for doc in tqdm(docs, desc="Embedding & Upserting", unit="doc"):
-            if SHUTTING_DOWN:
-                break
-                
-            batch.append(doc)
-            if len(batch) >= BATCH_SIZE:
-                await embed_and_upsert_batch(session, batch)
-                yield batch
-                batch = []
-                
-        # Final batch
-        if batch and not SHUTTING_DOWN:
-            await embed_and_upsert_batch(session, batch)
+    batch = []
+    for doc in tqdm(docs, desc="Embedding & Upserting", unit="doc"):
+        if SHUTTING_DOWN:
+            break
+            
+        batch.append(doc)
+        if len(batch) >= BATCH_SIZE:
+            await embed_and_upsert_batch(batch)
             yield batch
-
+            batch = []
+            
+    # Final batch
+    if batch and not SHUTTING_DOWN:
+        await embed_and_upsert_batch(batch)
+        yield batch

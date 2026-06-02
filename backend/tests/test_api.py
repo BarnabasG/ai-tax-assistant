@@ -16,24 +16,22 @@ class MockPayload:
 @pytest.fixture(autouse=True)
 def mock_deps():
     with patch("src.api.store") as mock_store, \
-         patch("src.api.embed_query", new_callable=AsyncMock) as mock_embed, \
-         patch("src.api.generate_sparse_vector") as mock_sparse, \
+         patch("src.api.encode_query", new_callable=AsyncMock) as mock_encode, \
          patch("src.api.stream_rag_answer") as mock_stream, \
-         patch("src.etl.parse.parse_section") as mock_parse, \
+         patch("src.api.parse_section") as mock_parse, \
          patch("src.api.router.stream_chat") as mock_stream_chat, \
          patch("src.api.router.get_available_models", new_callable=AsyncMock) as mock_models:
          
         # default mocks
-        mock_embed.return_value = [0.1, 0.2]
-        mock_sparse.return_value = {"indices": [1], "values": [0.5]}
+        mock_encode.return_value = ([0.1, 0.2], MagicMock(indices=[1], values=[0.5]))
         
         mock_store.hybrid_search = AsyncMock(return_value=[
-            MockPayload({"manual_slug": "VIT", "manual_title": "VAT", "section_id": "VIT123", "title": "Test Title"})
+            MockPayload({"manual_slug": "VIT", "manual_title": "VAT", "section_id": "VIT1234", "title": "Test Title"})
         ])
 
         mock_store.get_by_section_id = AsyncMock(return_value=[
             MockPayload({
-                "manual_slug": "VIT", "manual_title": "VAT", "section_id": "VIT123", "title": "Test Title",
+                "manual_slug": "VIT", "manual_title": "VAT", "section_id": "VIT1234", "title": "Test Title",
                 "related_pages": [], "breadcrumb": [], "gov_url": "http://gov.uk", "updated_at": "2024-01-01",
                 "text": "Chunk text"
             })
@@ -41,11 +39,11 @@ def mock_deps():
         mock_parse.return_value = {"text": "Full text from parse_section"}
         
         mock_store.search_by_title = AsyncMock(return_value=[
-            MockPayload({"section_id": "VIT123", "title": "Test Title", "manual_title": "VAT"})
+            MockPayload({"section_id": "VIT1234", "title": "Test Title", "manual_title": "VAT"})
         ])
 
         mock_store.get_sections_for_manual = AsyncMock(return_value=[
-            MockPayload({"section_id": "VIT123", "title": "Test Title", "breadcrumb": []})
+            MockPayload({"section_id": "VIT1234", "title": "Test Title", "breadcrumb": []})
         ])
         
         mock_models.return_value = {"models": [{"id": "gemma3", "name": "Gemma 3", "provider": "cloud"}], "ollama_running": True}
@@ -61,8 +59,7 @@ def mock_deps():
 
         yield {
             "store": mock_store,
-            "embed": mock_embed,
-            "sparse": mock_sparse,
+            "encode": mock_encode,
             "parse": mock_parse,
             "stream_chat": mock_stream_chat,
             "models": mock_models
@@ -110,19 +107,19 @@ def test_generate_title_failure(coverage_client, mock_deps):
     assert response.json()["title"].startswith("hello world test query")
 
 def test_page(coverage_client):
-    response = coverage_client.get("/page?code=VIT123")
+    response = coverage_client.get("/page?code=VIT1234")
     assert response.status_code == 200
     assert response.json()["text"] == "Full text from parse_section"
 
 def test_page_not_found(coverage_client, mock_deps):
     mock_deps["store"].get_by_section_id = AsyncMock(return_value=[])
-    response = coverage_client.get("/page?code=MISSING")
+    response = coverage_client.get("/page?code=MISS1234")
     assert response.status_code == 200
     assert response.json() == {"error": "Page not found"}
 
 def test_page_no_cache(coverage_client, mock_deps):
     mock_deps["parse"].return_value = None
-    response = coverage_client.get("/page?code=VIT123")
+    response = coverage_client.get("/page?code=VIT1234")
     assert response.status_code == 200
     assert "[Warning: Document too long and local cache missing, showing partial chunk]" in response.json()["text"]
 

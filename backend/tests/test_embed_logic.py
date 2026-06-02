@@ -1,63 +1,35 @@
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
-from src.embed import chunk_text, generate_embeddings
+from src.embed import chunk_text
 
 @pytest.mark.parametrize("text, size, overlap, expected_count", [
-    ("This is a test. This is only a test.", 20, 5, 3),
-    ("Short.", 100, 10, 1),
+    # Paragraphs that are each >50 chars so they survive MIN_CHUNK_SIZE
+    ("A" * 60 + "\n\n" + "B" * 60, 70, 10, 2),
+    # Single chunk >50 chars
+    ("A" * 60, 100, 10, 1),
+    # Empty text
     ("", 100, 10, 0),
-    ("Sentence one. Sentence two. Sentence three.", 15, 5, 4),
+    # Three paragraphs each >50 chars
+    ("A" * 55 + "\n\n" + "B" * 55 + "\n\n" + "C" * 55, 60, 10, 3),
 ])
 def test_chunk_text(text, size, overlap, expected_count):
     chunks = chunk_text(text, chunk_size=size, overlap=overlap)
     assert len(chunks) == expected_count
 
-@pytest.mark.asyncio
-async def test_generate_embeddings_success():
-    mock_session = MagicMock()
-    mock_resp = MagicMock()
-    mock_resp.status = 200
-    mock_resp.json = AsyncMock(return_value={"embeddings": [[0.1, 0.2], [0.3, 0.4]]})
-    mock_session.post.return_value.__aenter__.return_value = mock_resp
-    
-    result = await generate_embeddings(mock_session, ["text1", "text2"])
-    assert result == [[0.1, 0.2], [0.3, 0.4]]
 
-@pytest.mark.asyncio
-async def test_generate_embeddings_unreachable():
-    mock_session = MagicMock()
-    import aiohttp
-    mock_session.post.side_effect = aiohttp.ClientConnectorError(MagicMock(), MagicMock())
-    
-    with pytest.raises(aiohttp.ClientConnectorError):
-        await generate_embeddings(mock_session, ["text"])
+def test_chunk_text_min_size_filter():
+    """Chunks shorter than MIN_CHUNK_SIZE are filtered out."""
+    # A short stub line should be dropped
+    from src.embed import MIN_CHUNK_SIZE
+    chunks = chunk_text("Short.", chunk_size=100, overlap=10)
+    assert len(chunks) == 0  # 6 chars < MIN_CHUNK_SIZE
 
-@pytest.mark.asyncio
-async def test_generate_embeddings_fallback():
-    mock_session = MagicMock()
-    
-    # First call (batch) fails with 400
-    mock_resp_fail = MagicMock()
-    mock_resp_fail.status = 400
-    mock_resp_fail.text = AsyncMock(return_value="Bad input")
-    
-    # Second/Third calls (sequential retry) succeed
-    mock_resp_success = MagicMock()
-    mock_resp_success.status = 200
-    mock_resp_success.json = AsyncMock(return_value={"embeddings": [[0.5]]})
-    
-    mock_session.post.return_value.__aenter__.side_effect = [
-        mock_resp_fail,
-        mock_resp_success,
-        mock_resp_success
-    ]
-    
-    result = await generate_embeddings(mock_session, ["text1", "text2"])
-    assert result == [[0.5], [0.5]]
+    # A line at exactly MIN_CHUNK_SIZE should be kept
+    chunks = chunk_text("X" * MIN_CHUNK_SIZE, chunk_size=200, overlap=10)
+    assert len(chunks) == 1
 
 @pytest.mark.asyncio
 async def test_embed_and_upsert_batch():
-    mock_session = MagicMock()
     docs = [{
         "section_id": "VIT123",
         "manual_slug": "vat",
@@ -71,19 +43,22 @@ async def test_embed_and_upsert_batch():
         "updated_at": "date"
     }]
     
-    with patch("src.embed.generate_embeddings", new_callable=AsyncMock) as mock_embed, \
-         patch("src.embed.generate_sparse_vector_passage") as mock_sparse, \
-         patch("src.embed.store.upsert_batch") as mock_upsert:
+    with patch("src.embed.encode_passages") as mock_encode, \
+         patch("src.embed.store.upsert_batch", new_callable=AsyncMock) as mock_upsert:
         
-        mock_embed.return_value = [[0.1] * 768]
-        mock_sparse.return_value = MagicMock(indices=[1], values=[0.5])
+        # Dense vec list, sparse vec list
+        mock_sparse = MagicMock()
+        mock_sparse.indices = [1]
+        mock_sparse.values = [0.5]
+        mock_encode.return_value = ([[0.1] * 1024], [mock_sparse])
         
         from src.embed import embed_and_upsert_batch
-        await embed_and_upsert_batch(mock_session, docs)
+        await embed_and_upsert_batch(docs)
         
         mock_upsert.assert_called_once()
         args, _ = mock_upsert.call_args
         assert len(args[0]) == 1
+        assert args[0][0].payload["section_id"] == "VIT123"
 
 @pytest.mark.asyncio
 async def test_process_pipeline():
@@ -102,8 +77,14 @@ async def test_process_pipeline():
 def test_handle_shutdown():
     from src.embed import handle_shutdown
     with patch("os._exit") as mock_exit:
+        # Reset shutdown state for testing
+        import src.embed
+        src.embed.SHUTTING_DOWN = False
+        
         # First call sets SHUTTING_DOWN
         handle_shutdown(None, None)
+        assert src.embed.SHUTTING_DOWN is True
+        
         # Second call exits
         handle_shutdown(None, None)
         mock_exit.assert_called_once_with(1)

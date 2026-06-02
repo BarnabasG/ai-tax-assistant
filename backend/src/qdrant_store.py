@@ -6,7 +6,7 @@ load_dotenv()
 
 QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
 COLLECTION = "hmrc_pages"
-DENSE_DIM = 768
+DENSE_DIM = 1024
 
 
 class QdrantStore:
@@ -120,13 +120,13 @@ class QdrantStore:
                 models.Prefetch(
                     query=dense_vector,
                     using="dense",
-                    limit=limit * 3,
+                    limit=limit * 5,
                     filter=query_filter,
                 ),
                 models.Prefetch(
                     query=sparse_vector,
                     using="bm25",
-                    limit=limit * 3,
+                    limit=limit * 5,
                     filter=query_filter,
                 ),
             ],

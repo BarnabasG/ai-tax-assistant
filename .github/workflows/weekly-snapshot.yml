@@ -65,7 +65,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ollama/models
-          key: ollama-models-${{ runner.os }}-nomic-embed-text
+          key: ollama-models-${{ runner.os }}-bge-m3
           restore-keys: |
             ollama-models-${{ runner.os }}-
 
@@ -74,7 +74,7 @@ jobs:
           curl -fsSL https://ollama.com/install.sh | sh
           ollama serve & 
           timeout 60s bash -c "until curl -s http://localhost:11434/api/tags; do sleep 2; done"
-          ollama pull nomic-embed-text
+          ollama pull bge-m3
 
       - name: Download Previous Snapshot
         uses: dsaltares/fetch-gh-release-asset@1.1.2
@@ -127,6 +127,23 @@ jobs:
           fi
           make update
           make export-data
+
+      - name: Validate Snapshot Quality
+        run: |
+          make evaluate
+          # Check that evaluation results meet minimum thresholds
+          python -c "
+          import json, sys
+          with open('backend/data/eval_results.json') as f:
+              report = json.load(f)
+          metrics = report['metrics']
+          print(f\"Recall@5: {metrics['recall_at_5']:.2%}\")
+          print(f\"MRR: {metrics['mrr']:.4f}\")
+          if metrics['recall_at_5'] < 0.5:
+              print('ERROR: Recall@5 below 50% threshold')
+              sys.exit(1)
+          print('Snapshot quality check PASSED')
+          "
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

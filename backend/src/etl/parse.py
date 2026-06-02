@@ -104,11 +104,28 @@ def parse_section(manual_slug: str, section_id: str) -> dict | None:
     # Extract breadcrumbs
     breadcrumbs = [b.get("section_id") for b in details.get("breadcrumbs", []) if b.get("section_id")]
 
-    # Derive tax type from manual slug prefix (heuristic)
+    # Derive tax type from section_id prefix (more reliable than slug)
+    TAX_TYPE_MAP = {
+        "VI": "VAT", "VN": "VAT", "VR": "VAT", "VF": "VAT", "VP": "VAT",
+        "VE": "VAT", "VA": "VAT", "VO": "VAT",
+        "CG": "CGT",
+        "BI": "Income Tax", "BT": "Income Tax",
+        "EM": "Employment", "EI": "Employment Income",
+        "IH": "IHT",
+        "CT": "CT", "CF": "CT", "CO": "CT",
+        "PE": "PAYE", "PA": "PAYE",
+        "NI": "NI",
+        "SD": "SDLT", "ST": "SDLT",
+        "SA": "Self Assessment",
+        "DT": "Double Taxation", "IN": "International",
+        "TR": "Trusts", "TS": "Trusts",
+        "EX": "Excise",
+    }
+    
     tax_type = "Unknown"
-    prefix = manual_slug.split("-")[0].upper()
-    if prefix in ["VAT", "CG", "PE", "IHT", "CT", "PAYE"]:
-        tax_type = prefix
+    section_prefix = section_id[:2].upper() if len(section_id) >= 2 else ""
+    if section_prefix in TAX_TYPE_MAP:
+        tax_type = TAX_TYPE_MAP[section_prefix]
 
     return {
         "manual_slug": manual_slug,

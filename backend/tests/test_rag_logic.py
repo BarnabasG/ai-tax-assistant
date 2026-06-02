@@ -1,7 +1,7 @@
 import json
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
-from src.rag import verify_citations, embed_query, stream_rag_answer
+from src.rag import verify_citations, stream_rag_answer
 
 @pytest.mark.parametrize("response, allowed, expected", [
     ("According to [VIT12345], yes.", {"VIT12345"}, []),
@@ -13,35 +13,20 @@ def test_verify_citations(response, allowed, expected):
     assert verify_citations(response, allowed) == expected
 
 @pytest.mark.asyncio
-async def test_embed_query_success():
-    with patch("aiohttp.ClientSession.post") as mock_post:
-        mock_resp = MagicMock()
-        mock_resp.status = 200
-        mock_resp.json = AsyncMock(return_value={"embeddings": [[0.1, 0.2, 0.3]]})
-        mock_post.return_value.__aenter__.return_value = mock_resp
-        
-        result = await embed_query("test query")
-        assert result == [0.1, 0.2, 0.3]
-
-@pytest.mark.asyncio
-async def test_embed_query_failure():
-    with patch("aiohttp.ClientSession.post") as mock_post:
-        mock_resp = MagicMock()
-        mock_resp.status = 500
-        mock_post.return_value.__aenter__.return_value = mock_resp
-        
-        result = await embed_query("test query")
-        assert result == []
-
-@pytest.mark.asyncio
 async def test_stream_rag_answer():
-    with patch("src.rag.embed_query", new_callable=AsyncMock) as mock_embed, \
-         patch("src.rag.generate_sparse_vector") as mock_sparse, \
-         patch("src.rag.store.hybrid_search") as mock_search, \
-         patch("src.rag.router.stream_chat") as mock_stream:
+    with patch("src.rag.bgem3_encode_query", new_callable=AsyncMock) as mock_encode, \
+         patch("src.rag.run_in_threadpool", new_callable=AsyncMock) as mock_pool, \
+         patch("src.rag.store.hybrid_search", new_callable=AsyncMock) as mock_search, \
+         patch("src.rag.router.stream_chat") as mock_stream, \
+         patch("src.rag.condense_query", new_callable=AsyncMock) as mock_condense:
+         
+        mock_condense.return_value = "query"
+        mock_encode.return_value = ([0.1], MagicMock(indices=[1], values=[0.5]))
         
-        mock_embed.return_value = [0.1]
-        mock_sparse.return_value = {"indices": [1], "values": [0.5]}
+        # run_in_threadpool is only called for rerank
+        mock_pool.return_value = [
+            MagicMock(payload={"section_id": "VIT123", "manual_title": "VAT", "title": "Test Section", "text": "Context text"})
+        ]
         
         mock_result = MagicMock()
         mock_result.payload = {
@@ -63,7 +48,6 @@ async def test_stream_rag_answer():
             chunks.append(chunk)
             
         assert len(chunks) > 0
-        # Final chunk should be metadata
         final_chunk = json.loads(chunks[-1])
         assert final_chunk["done"] is True
         assert final_chunk["sources"][0]["section_id"] == "VIT123"
@@ -71,12 +55,12 @@ async def test_stream_rag_answer():
 
 @pytest.mark.asyncio
 async def test_stream_rag_answer_no_results():
-    with patch("src.rag.embed_query", new_callable=AsyncMock) as mock_embed, \
-         patch("src.rag.generate_sparse_vector") as mock_sparse, \
-         patch("src.rag.store.hybrid_search") as mock_search:
-        
-        mock_embed.return_value = [0.1]
-        mock_sparse.return_value = {}
+    with patch("src.rag.bgem3_encode_query", new_callable=AsyncMock) as mock_encode, \
+         patch("src.rag.store.hybrid_search", new_callable=AsyncMock) as mock_search, \
+         patch("src.rag.condense_query", new_callable=AsyncMock) as mock_condense:
+         
+        mock_condense.return_value = "query"
+        mock_encode.return_value = ([0.1], MagicMock(indices=[1], values=[0.5]))
         mock_search.return_value = []
         
         chunks = []
@@ -88,8 +72,11 @@ async def test_stream_rag_answer_no_results():
 
 @pytest.mark.asyncio
 async def test_stream_rag_answer_embed_fail():
-    with patch("src.rag.embed_query", new_callable=AsyncMock) as mock_embed:
-        mock_embed.return_value = []
+    with patch("src.rag.bgem3_encode_query", new_callable=AsyncMock) as mock_encode, \
+         patch("src.rag.condense_query", new_callable=AsyncMock) as mock_condense:
+         
+        mock_condense.return_value = "query"
+        mock_encode.return_value = ([], None)
         
         chunks = []
         async for chunk in stream_rag_answer("query", [], "model"):

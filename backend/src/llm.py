@@ -116,7 +116,7 @@ class LLMRouter:
         return self._cache
 
     async def _stream_ollama(self, url: str, model: str, messages: list[dict]) -> AsyncGenerator[str, None]:
-        payload = {"model": model, "messages": messages, "stream": True}
+        payload = {"model": model, "messages": messages, "stream": True, "keep_alive": "20m"}
         
         async with aiohttp.ClientSession() as session:
             async with session.post(f"{url}/api/chat", json=payload) as resp:
@@ -133,6 +133,20 @@ class LLMRouter:
                     if line:
                         try:
                             data = json.loads(line.decode('utf-8'))
+
+                            # Capture done message with real token metrics
+                            if data.get("done"):
+                                meta = {}
+                                if "eval_count" in data:
+                                    meta["eval_count"] = data["eval_count"]
+                                if "eval_duration" in data:
+                                    meta["eval_duration"] = data["eval_duration"]
+                                if "prompt_eval_count" in data:
+                                    meta["prompt_eval_count"] = data["prompt_eval_count"]
+                                if meta:
+                                    yield json.dumps({"done_meta": meta})
+                                continue
+
                             content = data.get("message", {}).get("content", "")
                             if not content:
                                 continue
@@ -165,6 +179,42 @@ class LLMRouter:
                         except json.JSONDecodeError:
                             pass
 
+    async def generate_single(self, messages: list[dict], model: str, timeout_secs: float = 10) -> str:
+        """Non-streaming LLM call that returns the full response as a string."""
+        backend, specific_model = self.resolve_model(model)
+        url = OLLAMA_URL if backend == "ollama_local" else OLLAMA_REMOTE_URL
+
+        if not url:
+            return ""
+
+        payload = {
+            "model": specific_model,
+            "messages": messages,
+            "stream": False,
+            "keep_alive": "20m",
+        }
+
+        try:
+            session = await self._get_session()
+            async with session.post(
+                f"{url}/api/chat",
+                json=payload,
+                timeout=aiohttp.ClientTimeout(total=timeout_secs),
+            ) as resp:
+                if resp.status != 200:
+                    return ""
+                data = await resp.json()
+
+                content = data.get("message", {}).get("content", "")
+
+                # Strip <think>...</think> blocks
+                import re
+                content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
+
+                return content
+        except (asyncio.TimeoutError, aiohttp.ClientError, Exception):
+            return ""
+
     async def stream_chat(self, messages: list[dict], model: str) -> AsyncGenerator[str, None]:
         """Main entry point for streaming chat."""
         backend, specific_model = self.resolve_model(model)
@@ -180,3 +230,46 @@ class LLMRouter:
                 yield token + "\n\n"
 
 router = LLMRouter()
+
+
+# Query Condensation Utility
+
+CONDENSE_PROMPT = """Given the following conversation history and a follow-up question, rewrite the follow-up question to be a standalone search query that contains all necessary context for document retrieval.
+
+Guidelines for rewriting:
+1. Preserve technical tax terms from the conversation history if they are relevant to the follow-up question (e.g., use 'transfer', 'succession', or 'cessation' if referring to a business being sold or closed).
+2. Maintain search keywords like 'PAYE Settlement Agreement' or 'PSA'.
+3. Output ONLY the rewritten query text. Do not include introductory text, explanations, or quotes.
+
+Conversation History:
+{history}
+
+Follow-up Question: {query}
+
+Standalone Query:"""
+
+
+async def condense_query(query: str, chat_history: list[dict], model: str = "gemma3:12b-cloud") -> str:
+    """Rewrite a follow-up question into a standalone search query using conversation context."""
+    if not chat_history:
+        return query
+
+    # Format the history into a readable string
+    history_lines = []
+    for msg in chat_history[-10:]:  # Use last 10 messages max for condensation
+        role = "User" if msg.get("role") == "user" else "Assistant"
+        content = msg.get("content", "")
+        # Truncate long assistant messages to keep condensation prompt reasonable
+        if role == "Assistant" and len(content) > 3000:
+            content = content[:3000] + "..."
+        history_lines.append(f"{role}: {content}")
+
+    history_str = "\n".join(history_lines)
+
+    messages = [
+        {"role": "user", "content": CONDENSE_PROMPT.format(history=history_str, query=query)}
+    ]
+
+    result = await router.generate_single(messages, model, timeout_secs=5)
+    return result.strip() if result.strip() else query
+
